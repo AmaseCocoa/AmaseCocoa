@@ -25,7 +25,8 @@
 </details>
 
 ## Games
-- **Minecraft: **結構やってる
+- **Minecraft:** 結構やってる
+- [**Endfield:**](https://endfield.gryphline.com/ja-jp#home) 最近やってない
 
 
 ## 最近の記事
