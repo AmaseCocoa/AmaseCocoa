@@ -24,6 +24,8 @@
 
 </details>
 
+## Games
+- **Minecraft: **結構やってる
 
 
 ## 最近の記事
