@@ -27,11 +27,15 @@ async function processTemplate(text: string) {
       const fullMatch = match[0];
       const startTag = match[1];
       const sectionName = match[2];
-      const endTag = match[4];
+      let endTag = match[4];
 
       let newContent: string = "";
       if (sectionName === "LISTENBRAINZ") {
-        newContent = await renderMarkdown("AmaseCocoa");
+        if (!config.listenbrainz.enable) continue;
+        const music = await renderMarkdown(config.listenbrainz);
+        if (music === null) continue;
+        newContent = music;
+        endTag = "<!-- END-LISTENBRAINZ -->";
       } else if (sectionName === "LASTFM") {
         newContent = await renderMarkdownLastFm("AmaseCocoa");
       } else if (config.feed.enable) {
@@ -54,7 +58,7 @@ async function processTemplate(text: string) {
       }
 
       const replacement = `${startTag}\n${newContent}\n${endTag}`;
-      result = result.replace(fullMatch, replacement);
+      result = result.replace(fullMatch, () => replacement);
     }
   }
 

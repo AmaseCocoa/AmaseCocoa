@@ -1,70 +1,62 @@
 import * as v from "valibot";
-import { parseConfig, ResponseSchema } from "./schema";
+import { ResponseSchema } from "./schema";
 
-const config = parseConfig();
-
-async function getRecentMusic(userName: string) {
-  const result = await fetch(
-    `https://api.listenbrainz.org/1/stats/user/${userName}/recordings?range=${config?.listenbrainz.range}&count=${config?.listenbrainz.count}`,
-    {
-      method: "GET",
-      headers: {
-        Authorization: process.env.LISTENBRAINZ_TOKEN
-          ? `Token ${process.env.LISTENBRAINZ_TOKEN}`
-          : "",
-      },
-    },
-  );
-  if (result.status === 200) {
-    const rawData = await result.json();
-    const parsedData = v.safeParse(ResponseSchema, rawData);
-    if (!parsedData.success) {
-      throw Error(`${parsedData.issues}`);
-    }
-
-    return {
-      success: true,
-      data: parsedData,
-    };
-  } else if (result.status === 204) {
-    return {
-      success: true,
-      data: null,
-    };
-  }
-
-  return {
-    success: false,
-    data: null,
-  };
+interface MusicConfig {
+  username: string;
+  range?: string;
+  count?: number;
 }
 
-export async function renderMarkdown(username: string) {
-  const result = await getRecentMusic(username);
+function cell(value: string) {
+  return value
+    .replace(/[\r\n]+/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\\|\[\]`*_]/g, "\\$&");
+}
 
-  if (!result.success && !result.data) {
-    return `データの取得に失敗しました`;
-  } else if (result.success && !result.data) {
-    return `データなし`
+function credit(value: string, kind: "artist" | "track", id?: string | null) {
+  const label = cell(value);
+  return id ? `[${label}](https://listenbrainz.org/${kind}/${encodeURIComponent(id)})` : label;
+}
+
+// Null means the update failed: leave the last successful section in the README.
+export async function renderMarkdown({ username, range, count }: MusicConfig): Promise<string | null> {
+  const url = new URL(`https://api.listenbrainz.org/1/stats/user/${encodeURIComponent(username)}/recordings`);
+  if (range) url.searchParams.set("range", range);
+  if (count !== undefined) url.searchParams.set("count", String(count));
+
+  let response: Response;
+  try {
+    const token = process.env.LISTENBRAINZ_TOKEN;
+    response = await fetch(url, {
+      headers: token ? { Authorization: `Token ${token}` } : {},
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    console.warn("ListenBrainz: request failed or timed out; keeping the existing music section.");
+    return null;
+  }
+  if (response.status === 204) return "データなし";
+  if (response.status !== 200) {
+    console.warn(`ListenBrainz: HTTP ${response.status}; keeping the existing music section.`);
+    return null;
+  }
+  const parsed = v.safeParse(ResponseSchema, await response.json().catch(() => null));
+  if (!parsed.success) {
+    const paths = [...new Set(parsed.issues.map((issue) => v.getDotPath(issue) ?? "response"))];
+    console.warn(`ListenBrainz: invalid response at ${paths.join(", ")}; keeping the existing music section.`);
+    return null;
   }
 
-  const data = result.data?.output.payload
-
-  const baseTable = `| Artist | Track |
-| ---- | ---- |`;
-  let tableElem: string[] = [];
-
-  data?.recordings.map((d) => {
-    let artists: string[] = [];
-    d.artists.map((artist) => {
-      artists.push(
-        `[${artist.artist_credit_name}](https://listenbrainz.org/artist/${artist.artist_mbid})`,
-      );
-    });
-    tableElem.push(
-      `| ${artists.join(",")} | [${d.track_name}](https://listenbrainz.org/track/${d.recording_mbid}) |`,
-    );
+  const { recordings } = parsed.output.payload;
+  if (recordings.length === 0) return "データなし";
+  const rows = recordings.map((recording) => {
+    const artists = recording.artists?.length
+      ? recording.artists.map((artist) => credit(artist.artist_credit_name, "artist", artist.artist_mbid)).join(", ")
+      : cell(recording.artist_name);
+    return `| ${artists} | ${credit(recording.track_name, "track", recording.recording_mbid)} |`;
   });
-
-  return baseTable + "\n" + tableElem.join("\n");
+  return ["| Artist | Track |", "| ---- | ---- |", ...rows].join("\n");
 }
